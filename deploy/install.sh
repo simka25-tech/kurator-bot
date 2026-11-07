@@ -210,11 +210,15 @@ UNIT
   touch $CF
   sed -i '/# kurator-bot begin/,/# kurator-bot end/d' $CF
   if grep -q '^:80' $CF && grep -q 'file_server' $CF && [ "$(grep -v '^[[:space:]]*#' $CF | grep -c .)" -lt 8 ]; then : > $CF; fi
+  # Маркеры begin/end обязательны: по ним sed выше удаляет старый блок при переустановке,
+  # а ниже вставляет редирект с www. Без них блоки дублируются и Caddy не запускается.
   cat >> $CF <<CADDY
+# kurator-bot begin
 $HOSTS {
     encode gzip
     reverse_proxy 127.0.0.1:$PORT
 }
+# kurator-bot end
 CADDY
   case "$DOMAIN" in
     *.sslip.io|*.*.*) ;;

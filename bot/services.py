@@ -49,6 +49,15 @@ async def announce(bot: Bot, db: DB, gid: int, author: dict, text: str, title: s
     return sent
 
 
+def file_name(title: str, path) -> str:
+    """Имя для скачивания: название файла + расширение с диска, если в названии его нет
+    (подпись «Методичка» → «Методичка.pdf», иначе файл не откроется двойным щелчком)."""
+    from pathlib import Path
+    title = (title or "").strip() or "file"
+    ext = Path(str(path)).suffix
+    return title if not ext or title.lower().endswith(ext.lower()) else title + ext
+
+
 async def send_file(bot: Bot | None, chat_id: int, f: dict, files_dir=None) -> bool:
     if bot is None or chat_id <= 0:
         return False
@@ -58,7 +67,7 @@ async def send_file(bot: Bot | None, chat_id: int, f: dict, files_dir=None) -> b
         from aiogram.types import FSInputFile
         p = Path(files_dir) / f["path"]
         if p.is_file():
-            await bot.send_document(chat_id, FSInputFile(str(p), filename=f["title"]), caption=caption)
+            await bot.send_document(chat_id, FSInputFile(str(p), filename=file_name(f["title"], p)), caption=caption)
             return True
     if not f["file_id"]:
         return False
