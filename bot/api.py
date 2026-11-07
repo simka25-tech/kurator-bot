@@ -142,6 +142,10 @@ def app_version(request) -> tuple[bool, int, str]:
 
 
 class Api(FeaturesMixin, features.ParentMixin):
+    # адреса, которые webapp/app.js → downloadFile() открывает во внешнем браузере с ?token=
+    TOKEN_URL_PATHS = ("/api/files/", "/api/attendance/file", "/api/export",
+                       "/api/grades/export", "/api/schedule/template")
+
     def __init__(self, db: DB, bot: Bot | None, token: str, default_tz: str, bot_username: str):
         self.db, self.bot, self.token, self.default_tz = db, bot, token, default_tz
         self.bot_username = bot_username
@@ -170,7 +174,10 @@ class Api(FeaturesMixin, features.ParentMixin):
             if user and "id" in user:
                 return user
         auth = request.headers.get("Authorization", "")
-        if not auth.startswith("Bearer ") and request.method == "GET" and request.query.get("token"):
+        # ?token= нужен только для скачивания файлов во внешнем браузере (Android) — на остальных
+        # адресах не принимаем, чтобы токен сессии не расползался по истории браузера и логам.
+        if not auth.startswith("Bearer ") and request.method == "GET" and request.query.get("token") \
+                and request.path.startswith(self.TOKEN_URL_PATHS):
             auth = "Bearer " + request.query["token"].strip()
         if auth.startswith("Bearer ") and len(auth) > 20:
             s = self.db.app_session(auth[7:].strip())
@@ -1089,8 +1096,10 @@ class Api(FeaturesMixin, features.ParentMixin):
         self.audit(m, "marks", f"Отметки · {l['subject']} {dm(d)} {l['t_start']}: " + " · ".join(parts), added + changed)
 
     async def attendance_file(self, request):
-        m = self.member(request, "journal", "attendance")
         if request.content_type.startswith("multipart/"):
+            # Справку прикладывает сам студент — у роли «студент» нет прав journal/attendance,
+            # поэтому здесь достаточно членства в группе (своя отметка проверяется ниже).
+            m = self.member(request)
             st = self.db.student_by_tg(m["tg_id"])
             if not st:
                 return fail(403, "Сначала укажите своё ФИО в приложении")
@@ -1105,8 +1114,12 @@ class Api(FeaturesMixin, features.ParentMixin):
             r = self.db.mark(lid, ds, st["id"])
             if not r or r["status"] != "E":
                 return fail(400, "Справка нужна только к отметке «уважительная причина»")
+            old = self._disk_file(r.get("file_path"))
             self.db.set_reason(lid, ds, st["id"], None, None, file_path=self._save_upload(fname, data))
+            if old:
+                old.unlink(missing_ok=True)   # прежняя справка заменена — не копим мусор на диске
             return ok()
+        m = self.member(request, "journal", "attendance")
         src = request.query if request.method == "GET" else await request.json()
         lid, ds, sid = int(src["lesson_id"]), parse_date(src["date"]).isoformat(), int(src["student_id"])
         if not self.db.lesson(m["group_id"], lid):
@@ -1124,6 +1137,14 @@ class Api(FeaturesMixin, features.ParentMixin):
             return web.FileResponse(p)
         st = self.db.student(m["group_id"], sid)
         cap = f"📄 Справка: {st['full_name'] if st else ''}" + (f"\n{r['reason']}" if r["reason"] else "")
+        if not r["file_id"]:
+            # справка загружена из приложения и лежит только на диске — file_id у неё нет
+            p = self._disk_file(r.get("file_path"))
+            if p is None:
+                return fail(404, "Файл справки не найден на сервере")
+            from aiogram.types import FSInputFile
+            await self.bot.send_document(m["tg_id"], FSInputFile(str(p)), caption=cap[:1000])
+            return ok()
         try:
             await self.bot.send_photo(m["tg_id"], r["file_id"], caption=cap[:1000])
         except Exception:
@@ -1256,7 +1277,7 @@ class Api(FeaturesMixin, features.ParentMixin):
         if not f.get("path"):
             self.db.x("UPDATE files SET path=? WHERE id=?", (p.name, f["id"]))
         return web.FileResponse(p, headers={"Content-Disposition":
-                                            "attachment; filename*=UTF-8''" + quote(f["title"])})
+                                            "attachment; filename*=UTF-8''" + quote(services.file_name(f["title"], p))})
 
     async def send_file(self, request):
         m = self.member(request)
