@@ -1,0 +1,34 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Python — зависимости
+        run: pip install -q -r requirements.txt
+      - name: Python — компиляция всех модулей
+        run: python -m compileall -q bot
+      - name: Python — модули импортируются
+        working-directory: bot
+        env:
+          BOT_TOKEN: ""
+          DB_PATH: /tmp/kurator-ci/kurator.db
+        run: python -c "import api, handlers, tasks, monitor, services, features, grades, polls, setup_admin"
+      - name: Python — тесты
+        run: python -m unittest discover -s tests -v
+      - name: JavaScript — синтаксис
+        run: for f in webapp/*.js; do node --check "$f"; done
+      - name: Shell — синтаксис
+        run: for f in deploy/*.sh android/build_apk.sh; do bash -n "$f"; done
