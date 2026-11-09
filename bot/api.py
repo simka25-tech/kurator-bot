@@ -70,7 +70,8 @@ def to_min(hhmm: str) -> int:
 
 _GZ: dict[str, tuple[float, bytes, bytes, str]] = {}
 _TYPES = {".js": "application/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml",
-          ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain"}
+          ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain",
+          ".webmanifest": "application/manifest+json"}
 
 
 def static_response(request, path: Path, cache: str) -> web.Response:
@@ -1521,6 +1522,10 @@ class Api(FeaturesMixin, features.ParentMixin):
     async def index(self, request):
         return static_response(request, WEBAPP_DIR / "index.html", "no-cache")
 
+    async def service_worker(self, request):
+        """Отдаётся с корня сайта и без долгого кэша, чтобы браузер сразу видел обновления."""
+        return static_response(request, WEBAPP_DIR / "sw.js", "no-cache")
+
     async def static(self, request):
         rel = request.match_info["path"]
         p = (WEBAPP_DIR / rel).resolve()
@@ -1573,6 +1578,7 @@ def build_app(db: DB, bot: Bot, token: str, default_tz: str, bot_username: str) 
     r = app.router
     r.add_get("/", a.index)
     r.add_get("/app.apk", a.apk)
+    r.add_get("/sw.js", a.service_worker)
     r.add_get("/legal/{name}", a.legal_page)
     r.add_get("/static/{path:.+}", a.static)
     routes = [

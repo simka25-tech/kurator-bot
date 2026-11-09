@@ -11,6 +11,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from aiohttp import web
@@ -19,6 +20,7 @@ import demo
 import grades
 import passwords
 import polls
+import webpush
 from logic import DATE_RE, WEEKDAYS, esc, semester_range
 from perms import PERMS, ROLES, SUPER_IDS, can, is_super
 
@@ -482,6 +484,39 @@ class FeaturesMixin:
         self.db.set_push(m["tg_id"], on)
         return ok(push=on)
 
+    def _web_push_member(self, request) -> dict:
+        m = self.member(request)
+        if demo.is_demo(m["tg_id"]):
+            raise web.HTTPBadRequest(reason="В демо-режиме уведомления недоступны")
+        if not webpush.available():
+            raise web.HTTPServiceUnavailable(reason="Уведомления в браузер на сервере не настроены")
+        return m
+
+    async def web_push_key(self, request):
+        self._web_push_member(request)
+        return ok(key=webpush.vapid_keys(self.db)["public"])
+
+    async def web_push_subscribe(self, request):
+        m = self._web_push_member(request)
+        auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return fail(400, "Уведомления в браузер работают при входе по логину и паролю")
+        sub = (await body(request)).get("subscription") or {}
+        keys = sub.get("keys") or {}
+        endpoint, p256dh, secret = str(sub.get("endpoint") or ""), str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
+        if not (endpoint and p256dh and secret) or max(len(endpoint), len(p256dh), len(secret)) > 1024:
+            return fail(400, "Неверная подписка на уведомления")
+        if not webpush.endpoint_allowed(endpoint):
+            log.warning("web push: неизвестный сервис %s", urlsplit(endpoint).hostname)
+            return fail(400, "Этот браузер пока не поддерживается для уведомлений")
+        self.db.save_web_push(m["tg_id"], auth[7:].strip(), endpoint, p256dh, secret)
+        return ok()
+
+    async def web_push_unsubscribe(self, request):
+        m = self.member(request)
+        self.db.delete_web_push(str((await body(request)).get("endpoint") or ""), m["tg_id"])
+        return ok()
+
     def _is_staff_role(self, m: dict | None) -> bool:
         return bool(m) and (m["role"] in ("head", "deputy", "curator") or is_super(m))
 
@@ -912,6 +947,8 @@ def routes(a) -> list[tuple]:
         ("POST", "/api/students/{sid}/parent-code", a.parent_code), ("POST", "/api/parent/login", a.parent_login),
         ("POST", "/api/parent/set-password", a.parent_set_password), ("GET", "/api/parent", a.parent_view),
         ("GET", "/api/push/feed", a.push_feed), ("POST", "/api/me/push", a.set_push),
+        ("GET", "/api/push/web/key", a.web_push_key), ("POST", "/api/push/web/subscribe", a.web_push_subscribe),
+        ("POST", "/api/push/web/unsubscribe", a.web_push_unsubscribe),
         ("GET", "/api/me/login", a.my_login), ("POST", "/api/me/login", a.set_my_login),
         ("GET", "/api/admin/staff", a.admin_staff), ("POST", "/api/admin/staff/{tg_id}/code", a.admin_staff_code),
         ("GET", "/api/homework", a.homework_list), ("POST", "/api/homework", a.homework_create),

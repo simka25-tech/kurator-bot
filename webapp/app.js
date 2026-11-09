@@ -644,6 +644,7 @@ function showMain(refresh) {
   if (!S.fromCache) {
     reportNativeCrash();
     syncNativePush();
+    webPushSync();
     if (NATIVE && !S.updChecked) { S.updChecked = true; setTimeout(() => checkUpdates(true), 2500); }
   }
   return true;
@@ -668,7 +669,7 @@ async function refreshFromServer() {
   showMainExtras();
 }
 function showMainExtras() {
-  lockBadge(); demoBadge(); reportNativeCrash(); syncNativePush();
+  lockBadge(); demoBadge(); reportNativeCrash(); syncNativePush(); webPushSync();
   if (NATIVE && !S.updChecked) { S.updChecked = true; setTimeout(() => checkUpdates(true), 2500); }
 }
 
@@ -1012,6 +1013,7 @@ function renderPwLogin(mode = "login", recordNo = "") {
 
 async function logoutApp() {
   if (S.demoToken) return exitDemo();
+  try { await webPushOff(); } catch (_) {}
   try { await api("/applogin/logout", { body: {} }); } catch (_) {}
   AUTH.clear(); S.me = null; S.tab = "home"; S.sub = null; closeAllSheets(); boot();
 }

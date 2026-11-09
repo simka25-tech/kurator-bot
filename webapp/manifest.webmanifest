@@ -1,0 +1,11 @@
+{
+  "name": "Куратор +",
+  "short_name": "Куратор +",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/static/favicon.png", "sizes": "64x64", "type": "image/png" },
+    { "src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

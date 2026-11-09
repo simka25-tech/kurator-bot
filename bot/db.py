@@ -230,6 +230,15 @@ CREATE TABLE IF NOT EXISTS files (
     created_at  INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS web_push_subs (         -- подписки браузеров на уведомления
+    endpoint    TEXT PRIMARY KEY,
+    tg_id       INTEGER NOT NULL,
+    token_hash  TEXT NOT NULL,                 -- сессия входа: вышел из аккаунта — уведомления не идут
+    p256dh      TEXT NOT NULL,
+    auth        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS feed (                  -- события для уведомлений Android-приложения
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id    INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -476,6 +485,7 @@ class DB:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.x("DELETE FROM students WHERE tg_id=?", (tg_id,))
         self.x("DELETE FROM members WHERE tg_id=?", (tg_id,))
+        self.x("DELETE FROM web_push_subs WHERE tg_id=?", (tg_id,))
         self.x("DELETE FROM app_sessions WHERE tg_id=?", (tg_id,))
         self.x("DELETE FROM app_logins WHERE tg_id=?", (tg_id,))
         self.x("DELETE FROM poll_messages WHERE tg_id=?", (tg_id,))
@@ -999,6 +1009,7 @@ class DB:
 
     def app_logout_all(self, tg_id: int) -> int:
         n = len(self.app_sessions_of(tg_id))
+        self.x("DELETE FROM web_push_subs WHERE tg_id=?", (tg_id,))
         self.x("DELETE FROM app_sessions WHERE tg_id=?", (tg_id,))
         return n
 
@@ -1042,6 +1053,29 @@ class DB:
 
     def prune_feed(self, before_ts: int) -> None:
         self.x("DELETE FROM feed WHERE created_at < ?", (before_ts,))
+
+    def save_web_push(self, tg_id: int, token: str, endpoint: str, p256dh: str, auth: str) -> None:
+        import hashlib
+        self.x("INSERT OR REPLACE INTO web_push_subs(endpoint, tg_id, token_hash, p256dh, auth, created_at) VALUES (?,?,?,?,?,?)",
+               (endpoint, tg_id, hashlib.sha256(token.encode()).hexdigest(), p256dh, auth, int(time.time())))
+        self.x("DELETE FROM web_push_subs WHERE tg_id=? AND endpoint NOT IN "
+               "(SELECT endpoint FROM web_push_subs WHERE tg_id=? ORDER BY created_at DESC LIMIT 10)", (tg_id, tg_id))
+
+    def delete_web_push(self, endpoint: str, tg_id: int | None = None) -> None:
+        if tg_id is None:
+            self.x("DELETE FROM web_push_subs WHERE endpoint=?", (endpoint,))
+        else:
+            self.x("DELETE FROM web_push_subs WHERE endpoint=? AND tg_id=?", (endpoint, tg_id))
+
+    def web_push_subs(self, gid: int) -> list[dict]:
+        """Подписки участников группы с действующей сессией входа."""
+        return self.q("SELECT w.endpoint, w.tg_id, w.p256dh, w.auth FROM web_push_subs w "
+                      "JOIN app_sessions s ON s.token_hash=w.token_hash AND s.tg_id=w.tg_id "
+                      "JOIN members m ON m.tg_id=w.tg_id WHERE m.group_id=? AND s.last_used > ?",
+                      (gid, int(time.time()) - 90 * 86400))
+
+    def prune_web_push(self) -> None:
+        self.x("DELETE FROM web_push_subs WHERE token_hash NOT IN (SELECT token_hash FROM app_sessions)")
 
     def set_push(self, tg_id: int, on: bool) -> None:
         self.x("UPDATE members SET push=? WHERE tg_id=?", (1 if on else 0, tg_id))

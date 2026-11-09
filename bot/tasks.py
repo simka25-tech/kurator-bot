@@ -26,6 +26,7 @@ async def tick(bot: Bot, db: DB, webapp_url: str) -> None:
         db.prune_presence((_date.today() - _td(days=30)).isoformat())
         db.prune_feed(int(_t.time()) - 14 * 86400)
         db.prune_audit(int(_t.time()) - 365 * 86400)
+        db.prune_web_push()
     if db.lock():
         return
     demo_gid = db.setting("demo_gid")
