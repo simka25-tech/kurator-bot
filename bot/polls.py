@@ -13,6 +13,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
+import webpush
 from db import DB
 from logic import apply_changes, esc, lessons_for_date, semester_range, today_in, truancy
 from services import safe_send
@@ -94,6 +95,12 @@ async def send_polls(bot: Bot, db: DB, group: dict, lesson: dict, d: str, minute
         if m["tg_id"] not in linked and m["reminders"]:
             await safe_send(bot, m["tg_id"], f"⏰ Через {minutes_left} мин: <b>{esc(lesson['subject'])}</b> "
                                              f"({lesson['t_start']}). Опрос разослан студентам: {sent}.")
+    try:
+        await webpush.send_poll(db, group, lesson, d, f"{lesson['subject']} в {lesson['t_start']}",
+                                f"Будешь на паре? Ответ до {close_time(group, lesson)}",
+                                (minutes_left + int(group.get("summary_minutes") or 10)) * 60)
+    except Exception:
+        log.exception("web push poll failed")
     return sent
 
 

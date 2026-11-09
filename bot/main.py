@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 
 import monitor
+import webpush
 from api import build_app
 from config import load_config
 from db import DB
@@ -70,6 +71,7 @@ async def main() -> None:
 
     sched = asyncio.create_task(scheduler(bot, db, cfg.webapp_url))
     watch = asyncio.create_task(monitor.watch(db, bot, cfg.db_path))
+    push = asyncio.create_task(webpush.worker(db))
     try:
         if dp:
             await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
@@ -78,6 +80,7 @@ async def main() -> None:
     finally:
         sched.cancel()
         watch.cancel()
+        push.cancel()
         await runner.cleanup()
         if bot:
             await bot.session.close()

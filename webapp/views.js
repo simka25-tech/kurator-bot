@@ -970,7 +970,7 @@ async function renderMore() {
       h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, isStaff() ? "Напоминания и сводки" : "Напоминания"),
         h("div", { class: "muted tiny" }, isStaff() ? "Сводка по паре, итоги недели" : "Опросы перед парой приходят всегда — по ним ставится посещаемость")),
       h("span", { class: "switch" }, remind, h("i"))),
-    pushRow()));
+    pushRow(), webPushRow()));
   const tp = themePrefs();
   parts.push(h("div", { class: "section rise" }, "Оформление"), h("div", { class: "list rise" },
     link("sun", "c3", "Тема и цвет", ({ system: "Как в системе", light: "Светлая", dark: "Тёмная" })[tp.mode] + " · " + ACCENTS[tp.accent].name.toLowerCase(), openAppearance,

@@ -462,6 +462,66 @@ function syncNativePush() {
   if (!pushSupported() || !S.me?.member || S.demoToken) return;
   try { NATIVE.setPush(!!S.me.push); if (S.me.push) store.set("notif_asked", 1); } catch (_) {}
 }
+/* ---------- Web Push: уведомления в браузер (в Android-приложении и Telegram свои) ---------- */
+const webPushAvailable = () => !NATIVE && !IN_TG && !S.demoToken && window.isSecureContext
+  && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64ToBytes = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), c => c.charCodeAt(0));
+
+async function webPushSubscribe() {
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const { key } = await api("/push/web/key");
+  const sub = await reg.pushManager.getSubscription()
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await api("/push/web/subscribe", { body: { subscription: sub.toJSON() } });
+}
+async function webPushEnable() {
+  if (await Notification.requestPermission() !== "granted") throw new Error("Браузер не разрешил уведомления — включите их в настройках сайта");
+  try { await webPushSubscribe(); store.set("wp_uid", S.me.user.id); }
+  catch (e) { await webPushOff().catch(() => {}); throw e; }
+}
+/* При выходе из аккаунта обязательно: иначе следующий пользователь этого браузера получал бы чужие уведомления. */
+async function webPushOff() {
+  store.set("wp_uid", null);
+  if (!webPushAvailable()) return;
+  const reg = await navigator.serviceWorker.getRegistration("/");
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await api("/push/web/unsubscribe", { body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe();
+}
+/* При каждом входе: привязываем подписку к новой сессии, чужую подписку снимаем. */
+async function webPushSync() {
+  if (!webPushAvailable() || !S.me?.member || S.me.demo) return;
+  try {
+    const mine = store.get("wp_uid") === S.me.user.id;
+    if (mine && Notification.permission === "granted") return await webPushSubscribe();
+    if (mine) store.set("wp_uid", null);
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) await sub.unsubscribe();
+  } catch (_) {}
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
+  if (e.data?.type === "push-open" && S.me?.member) go("home");
+});
+function webPushRow() {
+  if (!webPushAvailable()) {
+    const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (!iOS || NATIVE || IN_TG || S.demoToken || navigator.standalone) return null;
+    return h("div", { class: "item" }, tileIc("bell", "c2"), h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, "Уведомления на iPhone"),
+      h("div", { class: "muted tiny" }, "Нажмите «Поделиться» → «На экран “Домой”», откройте сайт с этого значка и войдите — здесь появится переключатель")));
+  }
+  if (S.me.demo) return null;
+  const sw = h("input", { type: "checkbox", checked: store.get("wp_uid") === S.me.user.id && Notification.permission === "granted",
+    onchange: e => { const on = e.target.checked; safe(() => on ? webPushEnable() : webPushOff())
+      .then(() => { selTick(); toast(on ? "Уведомления в браузере включены" : "Уведомления в браузере выключены", "bell"); })
+      .catch(() => { e.target.checked = !on; }); } });
+  return h("label", { class: "item", style: "cursor:pointer" }, tileIc("bell", "c2"),
+    h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, "Уведомления в браузере"),
+      h("div", { class: "muted tiny" }, "Опросы перед парой, объявления, переносы, задания — даже когда сайт закрыт")),
+    h("span", { class: "switch" }, sw, h("i")));
+}
 function pushRow() {
   if (!pushSupported() || S.me.demo) return null;
   const sw = h("input", { type: "checkbox", checked: !!S.me.push, onchange: e => safe(() => api("/me/push", { body: { on: e.target.checked } }))
