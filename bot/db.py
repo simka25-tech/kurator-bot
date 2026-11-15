@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS lessons (
     teacher     TEXT,
     parity      INTEGER NOT NULL DEFAULT 0,    -- 0 каждую, 1 нечётная, 2 чётная
     note        TEXT,                          -- видна студентам
-    date        TEXT                           -- если задана — разовая пара только в этот день
+    date        TEXT,                          -- если задана — разовая пара только в этот день
+    deleted_at  INTEGER                        -- убрана из расписания; отметки по ней остаются
 );
 """ + ATTENDANCE_SQL + """
 CREATE TABLE IF NOT EXISTS checkins (
@@ -365,7 +366,7 @@ class DB:
             "groups": [("semester_end", "TEXT"), ("summary_minutes", "INTEGER NOT NULL DEFAULT 10"),
                        ("truancy_limit", "INTEGER NOT NULL DEFAULT 3"), ("polls_enabled", "INTEGER NOT NULL DEFAULT 1"),
                        ("staff_code", "TEXT")],
-            "lessons": [("note", "TEXT"), ("date", "TEXT")],
+            "lessons": [("note", "TEXT"), ("date", "TEXT"), ("deleted_at", "INTEGER")],
             "members": [("last_seen", "INTEGER"), ("last_via", "TEXT"), ("push", "INTEGER")],
             "announcements": [("title", "TEXT"), ("pinned", "INTEGER NOT NULL DEFAULT 0")],
             "students": [("record_no", "TEXT"), ("email", "TEXT"), ("birth_date", "TEXT"),
@@ -709,10 +710,11 @@ class DB:
         self.x("UPDATE students SET tg_id=NULL WHERE id=? AND group_id=?", (sid, gid))
 
     def lessons(self, gid: int, include_oneoff: bool = True) -> list[dict]:
-        sql = "SELECT * FROM lessons WHERE group_id=?" + ("" if include_oneoff else " AND date IS NULL")
+        sql = "SELECT * FROM lessons WHERE group_id=? AND deleted_at IS NULL" + ("" if include_oneoff else " AND date IS NULL")
         return self.q(sql + " ORDER BY weekday, t_start", (gid,))
 
     def lesson(self, gid: int, lid: int) -> dict | None:
+        """Пара по id — в том числе удалённая из расписания: по ней остались отметки в журнале."""
         return self.q1("SELECT * FROM lessons WHERE id=? AND group_id=?", (lid, gid))
 
     def save_lesson(self, gid: int, data: dict, lid: int | None = None) -> int:
@@ -725,7 +727,10 @@ class DB:
         return self.x(f"INSERT INTO lessons(group_id, {', '.join(cols)}) VALUES (?{',?' * len(cols)})", (gid, *vals))
 
     def delete_lesson(self, gid: int, lid: int) -> None:
-        self.x("DELETE FROM lessons WHERE id=? AND group_id=?", (lid, gid))
+        """Убирает пару из расписания, но не из истории. Настоящее удаление стёрло бы каскадом все отметки
+        по этой паре за семестр — журнал, статистику, отчёты и серии студентов."""
+        self.x("UPDATE lessons SET deleted_at=? WHERE id=? AND group_id=? AND deleted_at IS NULL",
+               (int(time.time()), lid, gid))
 
     def change_on(self, lid: int, d: str) -> dict | None:
         return self.q1("SELECT * FROM lesson_changes WHERE lesson_id=? AND date=?", (lid, d))
@@ -740,7 +745,7 @@ class DB:
 
     def changes_between(self, gid: int, d1: str, d2: str) -> list[dict]:
         return self.q("SELECT c.*, l.subject, l.t_start, l.t_end, l.room, l.kind AS lesson_kind FROM lesson_changes c "
-                      "JOIN lessons l ON l.id = c.lesson_id WHERE c.group_id=? AND "
+                      "JOIN lessons l ON l.id = c.lesson_id WHERE c.group_id=? AND l.deleted_at IS NULL AND "
                       "((c.date BETWEEN ? AND ?) OR (c.new_date BETWEEN ? AND ?)) ORDER BY c.date, l.t_start",
                       (gid, d1, d2, d1, d2))
 
